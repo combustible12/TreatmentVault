@@ -29,6 +29,8 @@ import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -556,6 +558,7 @@ private fun RecordingCard(
     val fileName = remember(entry.content) { richBodyAudioNames(entry.content).firstOrNull() }
     val markers = remember(entry.content) { audioMarkersFromContent(entry.content) }
     val file = remember(fileName) { fileName?.let { attachmentFile(context, it) } }
+    val exportRecording = LocalRecordingExport.current
     val durationMs by produceState<Long?>(initialValue = null, file?.absolutePath, file?.lastModified()) {
         value = withContext(Dispatchers.IO) { file?.let(::audioFileDurationMs)?.takeIf { it > 0L } }
     }
@@ -568,9 +571,15 @@ private fun RecordingCard(
     }.joinToString("  ·  ")
     AudioSwipeActions(
         identity = entry.id,
-        actions = listOf(
-            AudioSwipeAction("删除录音", Icons.Rounded.Delete, onDelete),
-        ),
+        actions = buildList {
+            if (file != null && file.isFile) {
+                add(AudioSwipeAction("导出录音", Icons.Rounded.FileDownload) { exportRecording(file, entry.title) })
+                add(AudioSwipeAction("分享录音", Icons.Rounded.Share) { AudioExport.openShareSheet(context, file, entry.title) })
+            }
+            add(AudioSwipeAction("删除录音", Icons.Rounded.Delete, onDelete))
+        },
+        actionCellSizeDp = if (compact) 40 else 48,
+        actionCircleSizeDp = if (compact) 34 else 40,
         background = MaterialTheme.colorScheme.surface,
         shape = CardDefaults.shape,
     ) {

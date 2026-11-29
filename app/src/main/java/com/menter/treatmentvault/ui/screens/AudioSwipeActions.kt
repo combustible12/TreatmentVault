@@ -77,7 +77,7 @@ internal fun AudioSwipeActions(
                 actions.forEach { action ->
                     IconButton(
                         onClick = { opened = false; settle(); action.onClick() },
-                        modifier = Modifier.size(actionCellSizeDp.dp),
+                        modifier = Modifier.weight(1f).height(actionCellSizeDp.dp),
                     ) {
                         Box(
                             Modifier.size(actionCircleSizeDp.dp).background(Color(0xFFD9D9D9), CircleShape),

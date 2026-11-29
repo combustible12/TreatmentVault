@@ -11,6 +11,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -107,7 +109,7 @@ internal fun RecordingDuration(startedAtMs: Long) {
 }
 
 @Composable
-internal fun AudioBlockPlayer(file: java.io.File) {
+internal fun AudioBlockPlayer(file: java.io.File, exportTitle: String? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var isPlaying by remember(file.absolutePath) { mutableStateOf(false) }
     val player = remember(file.absolutePath) {
@@ -144,6 +146,15 @@ internal fun AudioBlockPlayer(file: java.io.File) {
             Column(Modifier.weight(1f)) {
                 Text("录音", style = MaterialTheme.typography.titleSmall)
                 Text(if (player == null) "无法播放这个音频" else formatAudioDuration(duration), style = MaterialTheme.typography.bodySmall)
+            }
+            if (exportTitle != null) {
+                val exportRecording = LocalRecordingExport.current
+                IconButton(onClick = { exportRecording(file, exportTitle) }) {
+                    Icon(Icons.Rounded.FileDownload, contentDescription = "导出录音")
+                }
+                IconButton(onClick = { AudioExport.openShareSheet(context, file, exportTitle) }) {
+                    Icon(Icons.Rounded.Share, contentDescription = "分享录音")
+                }
             }
         }
     }
