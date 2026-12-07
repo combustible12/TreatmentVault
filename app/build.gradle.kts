@@ -22,8 +22,8 @@ android {
         applicationId = "com.menter.treatmentvault"
         minSdk = 26
         targetSdk = 35
-        versionCode = 87
-        versionName = "0.35.7"
+        versionCode = 88
+        versionName = "0.35.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
