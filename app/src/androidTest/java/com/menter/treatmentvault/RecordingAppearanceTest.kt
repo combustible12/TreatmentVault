@@ -1,7 +1,14 @@
 package com.menter.treatmentvault
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.setContent
+import androidx.core.content.FileProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -12,10 +19,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.menter.treatmentvault.data.CustomEntryEntity
 import com.menter.treatmentvault.ui.screens.FloatingRecorderService
+import com.menter.treatmentvault.ui.screens.NoteEditorScreen
+import com.menter.treatmentvault.ui.screens.RecordingExportPicker
 import com.menter.treatmentvault.ui.screens.attachmentFile
 import com.menter.treatmentvault.ui.screens.audioMarkersFromContent
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -23,6 +33,8 @@ import org.junit.Test
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /** Runs the real app/theme, with synthetic recordings confined to this test device. */
@@ -35,6 +47,78 @@ class RecordingAppearanceTest {
     private val audioFiles = mutableListOf<File>()
     private val sliderMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
     private val listMatcher = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)
+
+    @Suppress("DEPRECATION")
+    @Test fun exportAndShareUseTheSelectedRecordingFromBothScreens() {
+        seedRecordings()
+        val destination = attachmentFile(app, "test-export-result.wav")
+        audioFiles += destination
+        val destinationUri = FileProvider.getUriForFile(app, app.packageName + ".fileprovider", destination)
+        val requests = LinkedBlockingQueue<Intent>()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action !in setOf(Intent.ACTION_CHOOSER, Intent.ACTION_CREATE_DOCUMENT)) return null
+                requests.add(intent)
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(destinationUri))
+            }
+        }
+        fun checkExport(file: File, name: String) {
+            val intent = requireNotNull(requests.poll(5, TimeUnit.SECONDS))
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
+            assertEquals(name, intent.getStringExtra(Intent.EXTRA_TITLE))
+            rule.waitUntil(10_000) { destination.length() == file.length() }
+            assertArrayEquals(file.readBytes(), destination.readBytes())
+        }
+        fun checkShare(file: File, name: String) {
+            val chooser = requireNotNull(requests.poll(5, TimeUnit.SECONDS))
+            assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+            val send = requireNotNull(chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+            val uri = requireNotNull(send.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            assertEquals(Intent.ACTION_SEND, send.action)
+            assertTrue(send.type.orEmpty().startsWith("audio/"))
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                send.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+            assertEquals(uri, send.clipData?.getItemAt(0)?.uri)
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)!!.use {
+                assertTrue(it.moveToFirst())
+                assertEquals(name, it.getString(0))
+            }
+            app.contentResolver.openInputStream(uri)!!.use { assertArrayEquals(file.readBytes(), it.readBytes()) }
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            openRecordings()
+            rule.onNode(listMatcher).performScrollToIndex(3)
+            val rowDate = rule.onNodeWithText("2026-11-13 09:42", substring = true)
+            rowDate.performTouchInput { swipeLeft() }
+            rule.onNodeWithContentDescription("导出录音").performClick()
+            checkExport(audioFiles[0], "医生沟通.wav")
+            rowDate.performTouchInput { swipeLeft() }
+            rule.onNodeWithContentDescription("分享录音").performClick()
+            checkShare(audioFiles[0], "医生沟通.wav")
+
+            val noteId = runBlocking {
+                app.database.dao().saveCustomEntry(CustomEntryEntity(
+                    categoryId = "inbox", title = "含两段录音的笔记",
+                    content = "[[audio:${audioFiles[0].name}]]\n\n[[audio:${audioFiles[1].name}]]",
+                ))
+            }
+            entryIds += noteId
+            rule.runOnUiThread {
+                rule.activity.setContent { RecordingExportPicker { NoteEditorScreen(noteId, null, back = {}) } }
+            }
+            rule.waitUntil(10_000) {
+                rule.onAllNodesWithContentDescription("分享录音").fetchSemanticsNodes().size == 2
+            }
+            rule.onAllNodesWithContentDescription("导出录音")[1].performScrollTo().performClick()
+            checkExport(audioFiles[1], "笔记录音 2.wav")
+            rule.onAllNodesWithContentDescription("分享录音")[1].performScrollTo().performClick()
+            checkShare(audioFiles[1], "笔记录音 2.wav")
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
 
     @Test fun recordingControlsMatchPreviewAndKeepPlaybackBehavior() {
         seedRecordings()

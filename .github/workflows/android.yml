@@ -89,7 +89,7 @@ jobs:
               "versionName": os.environ["VERSION_NAME"],
               "apkUrl": "https://raw.githubusercontent.com/combustible12/TreatmentVault-Updates/main/TreatmentVault-latest.apk",
               "sha256": os.environ["SHA"],
-              "notes": "录音标题和标记名称点击后直接原位编辑、自动保存，移除重命名中转弹窗；常驻悬浮球、说明、重置和开关改为紧凑一行，去掉普通开关状态文字及多余空白；保留录音播放、进度条与图片批量分享。"
+              "notes": "悬浮录音列表和宫格中，左滑录音即可导出或分享。笔记中的每段录音也可单独导出或分享。导出时可选择保存位置，分享时可选择接收应用。"
           }
           with open("update-repo/update.json", "w", encoding="utf-8") as f:
               json.dump(data, f, ensure_ascii=False, indent=2)

@@ -285,7 +285,10 @@ fun RichNoteBodyGridEditor(
                         }
                         is RichBlock.AudioBlock -> {
                             val file = attachmentFile(context, block.fileName)
-                            if (file.isFile) AudioBlockPlayer(file) else Surface(Modifier.fillMaxWidth(), tonalElevation = 1.dp, shape = MaterialTheme.shapes.medium) {
+                            if (file.isFile) {
+                                val number = blocks.subList(0, blockIndex + 1).count { it is RichBlock.AudioBlock }
+                                AudioBlockPlayer(file, exportTitle = "笔记录音 $number")
+                            } else Surface(Modifier.fillMaxWidth(), tonalElevation = 1.dp, shape = MaterialTheme.shapes.medium) {
                                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon(Icons.Default.LibraryMusic, null); Text("录音文件暂时不可用", style = MaterialTheme.typography.bodySmall) }
                             }
                         }
