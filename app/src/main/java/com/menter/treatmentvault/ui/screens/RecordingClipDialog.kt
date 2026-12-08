@@ -168,7 +168,11 @@ internal fun RecordingClipDialog(
                         }
                     }, modifier = Modifier.weight(1f), enabled = range != null && !busy,
                         contentPadding = PaddingValues(8.dp)) {
-                        Text(if (attached) "重试存到手机" else "另存片段", textAlign = TextAlign.Center)
+                        Text(when {
+                            busy -> "保存中"
+                            attached -> "重试存到手机"
+                            else -> "另存片段"
+                        }, textAlign = TextAlign.Center)
                     }
                 }
             }

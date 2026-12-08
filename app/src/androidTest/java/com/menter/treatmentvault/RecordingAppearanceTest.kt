@@ -92,8 +92,10 @@ class RecordingAppearanceTest {
             rule.waitForIdle()
             assertEquals(3, runBlocking { app.database.dao().allCustomEntries().count { it.categoryId == "floating_audio" } })
             save()
-            waitForText("重试存到手机")
-            rule.onNodeWithText("重试存到手机").performScrollTo().performClick()
+            waitForText("资料库已保存。手机文件写入失败，请重新选择位置。")
+            rule.onNodeWithText("重试存到手机").assertIsEnabled().performScrollTo().performClick()
+            rule.waitForIdle()
+            assertEquals("Retry should launch a fresh destination picker", 3, request)
             rule.waitUntil(15_000) { rule.onAllNodesWithText("裁剪录音").fetchSemanticsNodes().isEmpty() }
             val rows = runBlocking { app.database.dao().allCustomEntries() }.filter { it.categoryId == "floating_audio" }
             val clip = rows.single { it.id !in entryIds }
@@ -131,6 +133,11 @@ class RecordingAppearanceTest {
             assertTrue(audioFileDurationMs(second) in 1150L..1850L)
             assertArrayEquals(second.readBytes(), destination.readBytes())
             assertTrue(runBlocking { app.database.dao().attachmentsForOwner("note", noteId) }.any { it.fileName == second.name })
+        } catch (failure: Throwable) {
+            android.util.Log.e("RecordingUITest", "Picker requests=$request, destination bytes=${destination.length()}")
+            rule.onAllNodes(isRoot(), useUnmergedTree = true).printToLog("RecordingUITest")
+            saveScreenshot("failure-clip")
+            throw failure
         } finally {
             instrumentation.removeMonitor(monitor)
         }
