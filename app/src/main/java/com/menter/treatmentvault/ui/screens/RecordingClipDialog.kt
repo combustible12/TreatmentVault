@@ -69,26 +69,32 @@ internal fun RecordingClipDialog(
     LaunchedEffect(destination, duration) {
         val uri = destination?.let(Uri::parse) ?: return@LaunchedEffect
         if (duration == null) return@LaunchedEffect
-        try {
-            val selection = requireNotNull(range) { "无法读取原录音" }
-            if (!rendered) {
-                if (!output.exists()) renderClip(context, source, selection, output)
-                rendered = true
+        // Keep editor state and notifications on Android's main looper even
+        // when the composition uses a different coroutine dispatcher.
+        withContext(Dispatchers.Main.immediate) {
+            try {
+                val selection = requireNotNull(range) { "无法读取原录音" }
+                if (!rendered) {
+                    if (!output.exists()) renderClip(context, source, selection, output)
+                    rendered = true
+                }
+                if (!attached) {
+                    saveLatest(outputName, selection)
+                    attached = true
+                }
+                withContext(Dispatchers.IO) { AudioExport.copyToDocument(context, output, uri) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("RecordingClip", "Save failed, vaultSaved=$attached, ${e.javaClass.simpleName} at ${e.stackTrace.firstOrNull()}")
+                message = if (attached) "资料库已保存。手机文件写入失败，请重新选择位置。"
+                    else "未完成保存。${e.localizedMessage ?: "请重试"}"
+                destination = null
+                return@withContext
             }
-            if (!attached) {
-                saveLatest(outputName, selection)
-                attached = true
-            }
-            withContext(Dispatchers.IO) { AudioExport.copyToDocument(context, output, uri) }
-            Toast.makeText(context, "片段已保存到资料库和所选位置", Toast.LENGTH_SHORT).show()
             destination = null
             close()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            message = if (attached) "资料库已保存。手机文件写入失败，请重新选择位置。"
-                else "未完成保存。${e.localizedMessage ?: "请重试"}"
-            destination = null
+            Toast.makeText(context.applicationContext, "片段已保存到资料库和所选位置", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -116,9 +122,11 @@ internal fun RecordingClipDialog(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stop() }
     LaunchedEffect(preview) {
-        while (preview) {
-            position = player.currentPosition.coerceAtLeast(0L)
-            delay(100)
+        withContext(Dispatchers.Main.immediate) {
+            while (preview) {
+                position = player.currentPosition.coerceAtLeast(0L)
+                delay(100)
+            }
         }
     }
 
