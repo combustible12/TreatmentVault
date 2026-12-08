@@ -20,6 +20,7 @@ import androidx.test.uiautomator.UiDevice
 import com.menter.treatmentvault.data.CustomEntryEntity
 import com.menter.treatmentvault.ui.screens.FloatingRecorderService
 import com.menter.treatmentvault.ui.screens.NoteEditorScreen
+import com.menter.treatmentvault.ui.screens.RecordingClipDialog
 import com.menter.treatmentvault.ui.screens.RecordingExportPicker
 import com.menter.treatmentvault.ui.screens.attachmentFile
 import com.menter.treatmentvault.ui.screens.audioFileDurationMs
@@ -52,10 +53,16 @@ class RecordingAppearanceTest {
 
     @Test fun listenMarkDragAndPreviewOnTheOriginalTimeline() {
         seedRecordings()
-        openRecordings()
-        rule.onNode(listMatcher).performScrollToIndex(3)
-        rule.onNodeWithText("2026-11-13 09:42", substring = true).performTouchInput { swipeLeft() }
-        rule.onNodeWithContentDescription("裁剪录音").performClick()
+        // The separate dual-save test covers both navigation paths. Exercise
+        // playback independently of the asynchronous database list here.
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        rule.runOnUiThread {
+            rule.activity.setContent {
+                if (open.value) RecordingClipDialog(audioFiles.first(), "录音播放测试",
+                    saveInVault = { _, _ -> error("Marking a range must not save it") },
+                    close = { open.value = false })
+            }
+        }
         val pointer = rule.onNodeWithContentDescription("播放位置", useUnmergedTree = true)
         val endpoints = rule.onAllNodes(sliderMatcher and hasAnyAncestor(isDialog()) and
             !hasContentDescription("播放位置"), useUnmergedTree = true)
@@ -101,6 +108,7 @@ class RecordingAppearanceTest {
             assertEquals(end, edge(1), 1f)
             saveScreenshot("11-clip-preview-end")
             click("关闭")
+            rule.onNodeWithText("裁剪录音").assertDoesNotExist()
             assertEquals(3, runBlocking { app.database.dao().allCustomEntries().count { it.categoryId == "floating_audio" } })
         } catch (failure: Throwable) {
             saveScreenshot("failure-playhead")
