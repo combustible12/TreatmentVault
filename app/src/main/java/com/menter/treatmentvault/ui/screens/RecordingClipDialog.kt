@@ -48,7 +48,7 @@ internal fun RecordingClipDialog(
     var end by rememberSaveable { mutableLongStateOf(-1L) }
     val total = duration ?: 0L
     val range = if (total > 0) ClipRange(start, end.takeIf { it > start } ?: total) else null
-    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var message by rememberSaveable { mutableStateOf<String?>(null) }
     var destination by rememberSaveable { mutableStateOf<String?>(null) }
     val outputName = rememberSaveable { "${UUID.randomUUID()}.m4a" }
     val output = attachmentFile(context, outputName)
@@ -59,7 +59,7 @@ internal fun RecordingClipDialog(
     val saveLatest by rememberUpdatedState(saveInVault)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/mp4")) { uri ->
         if (uri != null) {
-            error = null
+            message = null
             destination = uri.toString()
         }
     }
@@ -86,7 +86,7 @@ internal fun RecordingClipDialog(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = if (attached) "资料库已保存。手机文件写入失败，请重新选择位置。"
+            message = if (attached) "资料库已保存。手机文件写入失败，请重新选择位置。"
                 else "未完成保存。${e.localizedMessage ?: "请重试"}"
             destination = null
         }
@@ -107,9 +107,9 @@ internal fun RecordingClipDialog(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) stop()
             }
-            override fun onPlayerError(errorValue: PlaybackException) {
+            override fun onPlayerError(error: PlaybackException) {
                 stop()
-                error = "无法试听此音频"
+                message = "无法试听此音频"
             }
         })
         onDispose { player.release() }
@@ -133,7 +133,7 @@ internal fun RecordingClipDialog(
                 } else {
                     ClipSelector(total, range, !locked) { next ->
                         stop()
-                        error = null
+                        message = null
                         start = next.start
                         end = next.end
                     }
@@ -156,7 +156,7 @@ internal fun RecordingClipDialog(
                         Text(if (preview) "停止试听" else "试听片段")
                     }
                 }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlatButton(close, Modifier.weight(1f), enabled = !busy) { Text("关闭") }
                     FlatButton(onClick = {
@@ -164,7 +164,7 @@ internal fun RecordingClipDialog(
                         if (range != null) try {
                             picker.launch(AudioExport.displayName(output, range.title(title)))
                         } catch (_: Exception) {
-                            error = "无法打开文件保存位置"
+                            message = "无法打开文件保存位置"
                         }
                     }, modifier = Modifier.weight(1f), enabled = range != null && !busy,
                         contentPadding = PaddingValues(8.dp)) {
@@ -185,7 +185,8 @@ private fun ClipSelector(total: Long, range: ClipRange, enabled: Boolean, change
         onValueChange = {
             val a = (it.start / 100f).roundToLong() * 100
             val b = if (it.endInclusive >= total.toFloat()) total else (it.endInclusive / 100f).roundToLong() * 100
-            if (a < b) change(ClipRange(a, b.coerceAtMost(total)))
+            val cappedEnd = b.coerceAtMost(total)
+            if (a < cappedEnd) change(ClipRange(a, cappedEnd))
         },
         valueRange = 0f..total.toFloat(), enabled = enabled,
         colors = SliderDefaults.colors(thumbColor = gray, activeTrackColor = gray, inactiveTrackColor = Color(0xFFD4D4D4)),

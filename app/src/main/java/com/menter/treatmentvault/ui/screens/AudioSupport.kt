@@ -135,42 +135,55 @@ internal fun AudioBlockPlayer(
         }
     }
 
+    @Composable fun actions() {
+        if (exportTitle == null) return
+        val exportRecording = LocalRecordingExport.current
+        Row {
+            if (onTrim != null) IconButton(onClick = onTrim) {
+                Icon(Icons.Rounded.ContentCut, contentDescription = "裁剪录音")
+            }
+            IconButton(onClick = { exportRecording(file, exportTitle) }) {
+                Icon(Icons.Rounded.FileDownload, contentDescription = "导出录音")
+            }
+            IconButton(onClick = { AudioExport.openShareSheet(context, file, exportTitle) }) {
+                Icon(Icons.Rounded.Share, contentDescription = "分享录音")
+            }
+        }
+    }
+
     Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (onTrim == null) 8.dp else 0.dp),
-        ) {
-            if (onTrim == null) Icon(Icons.Default.VolumeUp, contentDescription = null)
-            IconButton(
-                enabled = player != null,
-                onClick = {
-                    player ?: return@IconButton
-                    if (isPlaying) {
-                        runCatching { player.pause() }
-                        isPlaying = false
-                    } else {
-                        runCatching { player.start() }.onSuccess { isPlaying = true }
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            val split = onTrim != null && maxWidth < 268.dp
+            val showSpeaker = onTrim == null || split || maxWidth >= 308.dp
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (showSpeaker) {
+                        Icon(Icons.Default.VolumeUp, contentDescription = null)
                     }
-                },
-            ) {
-                Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = if (isPlaying) "暂停" else "播放")
-            }
-            Column(Modifier.weight(1f)) {
-                Text("录音", style = MaterialTheme.typography.titleSmall)
-                Text(if (player == null) "无法播放这个音频" else formatAudioDuration(duration), style = MaterialTheme.typography.bodySmall)
-            }
-            if (exportTitle != null) {
-                val exportRecording = LocalRecordingExport.current
-                if (onTrim != null) IconButton(onClick = onTrim) {
-                    Icon(Icons.Rounded.ContentCut, contentDescription = "裁剪录音")
+                    IconButton(
+                        enabled = player != null,
+                        onClick = {
+                            player ?: return@IconButton
+                            if (isPlaying) {
+                                runCatching { player.pause() }
+                                isPlaying = false
+                            } else {
+                                runCatching { player.start() }.onSuccess { isPlaying = true }
+                            }
+                        },
+                    ) {
+                        Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "暂停" else "播放")
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("录音", style = MaterialTheme.typography.titleSmall)
+                        Text(if (player == null) "无法播放这个音频" else formatAudioDuration(duration),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!split) actions()
                 }
-                IconButton(onClick = { exportRecording(file, exportTitle) }) {
-                    Icon(Icons.Rounded.FileDownload, contentDescription = "导出录音")
-                }
-                IconButton(onClick = { AudioExport.openShareSheet(context, file, exportTitle) }) {
-                    Icon(Icons.Rounded.Share, contentDescription = "分享录音")
-                }
+                if (split) Box(Modifier.align(Alignment.End)) { actions() }
             }
         }
     }
