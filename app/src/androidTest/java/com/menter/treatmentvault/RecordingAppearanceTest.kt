@@ -50,6 +50,64 @@ class RecordingAppearanceTest {
     private val sliderMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
     private val listMatcher = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)
 
+    @Test fun listenMarkDragAndPreviewOnTheOriginalTimeline() {
+        seedRecordings()
+        openRecordings()
+        rule.onNode(listMatcher).performScrollToIndex(3)
+        rule.onNodeWithText("2026-11-13 09:42", substring = true).performTouchInput { swipeLeft() }
+        rule.onNodeWithContentDescription("裁剪录音").performClick()
+        val pointer = rule.onNodeWithContentDescription("播放位置", useUnmergedTree = true)
+        val endpoints = rule.onAllNodes(sliderMatcher and hasAnyAncestor(isDialog()) and
+            !hasContentDescription("播放位置"), useUnmergedTree = true)
+        fun position() = pointer.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        fun edge(index: Int) = endpoints[index].fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        fun click(label: String) = rule.onNodeWithText(label).performScrollTo().performClick()
+        fun seek(ms: Float) = pointer.performSemanticsAction(SemanticsActions.SetProgress) { it(ms) }
+        try {
+            rule.waitUntil(15_000) { endpoints.fetchSemanticsNodes().size == 2 }
+            pointer.performTouchInput {
+                swipe(Offset(width * 0.05f, centerY), Offset(width * 0.3f, centerY), durationMillis = 400)
+            }
+            assertTrue(position() in 95_000f..185_000f)
+            assertEquals(0f, edge(0), 1f)
+            assertEquals(516_000f, edge(1), 1f)
+            seek(33_600f)
+            click("播放原录音")
+            rule.waitUntil(10_000) { position() > 33_850f }
+            click("设为起点")
+            val start = edge(0)
+            assertTrue(start > 33_600f)
+            rule.waitUntil(8_000) { position() > start + 250f }
+            // Seek while playing. Neither the original playback nor the first mark should be lost.
+            seek(60_000f)
+            rule.waitUntil(8_000) { position() > 60_200f }
+            click("设为终点")
+            val end = edge(1)
+            assertTrue(end > 60_000f)
+            click("暂停原录音")
+            assertEquals(start, edge(0), 1f)
+            saveScreenshot("10-live-clip-marks")
+            click("试听片段")
+            rule.waitUntil(10_000) { position() > start + 100f && position() < end - 1000f }
+            click("暂停试听")
+            val paused = position()
+            assertTrue(paused in start..end)
+            click("试听片段")
+            rule.waitUntil(8_000) { position() > paused + 100f }
+            seek(end - 800f)
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("试听片段").fetchSemanticsNodes().size == 1 }
+            assertEquals(end, position(), 1f)
+            assertEquals(start, edge(0), 1f)
+            assertEquals(end, edge(1), 1f)
+            saveScreenshot("11-clip-preview-end")
+            click("关闭")
+            assertEquals(3, runBlocking { app.database.dao().allCustomEntries().count { it.categoryId == "floating_audio" } })
+        } catch (failure: Throwable) {
+            saveScreenshot("failure-playhead")
+            throw failure
+        }
+    }
+
     @Test fun trimFromBothScreensPreservesOriginalsAndWritesMatchingCopies() {
         seedRecordings()
         val original = readFirstRecording()
@@ -71,7 +129,7 @@ class RecordingAppearanceTest {
             }
         }
         fun select(start: Float, end: Float) {
-            val handles = rule.onAllNodes(sliderMatcher and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            val handles = rule.onAllNodes(sliderMatcher and hasAnyAncestor(isDialog()) and !hasContentDescription("播放位置"), useUnmergedTree = true)
             rule.waitUntil(15_000) { handles.fetchSemanticsNodes().size == 2 }
             handles[0].performSemanticsAction(SemanticsActions.SetProgress) { it(start) }
             handles[1].performSemanticsAction(SemanticsActions.SetProgress) { it(end) }
@@ -121,7 +179,7 @@ class RecordingAppearanceTest {
             rule.onAllNodesWithContentDescription("裁剪录音")[1].performScrollTo().performClick()
             select(500f, 2000f)
             rule.onNodeWithText("试听片段").performScrollTo().performClick()
-            waitForText("停止试听")
+            waitForText("暂停试听")
             waitForText("试听片段")
             save()
             rule.waitUntil(45_000) { rule.onAllNodesWithText("裁剪录音").fetchSemanticsNodes().isEmpty() }

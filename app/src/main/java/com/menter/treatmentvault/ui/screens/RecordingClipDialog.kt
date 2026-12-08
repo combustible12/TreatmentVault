@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,16 +24,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.Lifecycle
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
-import kotlin.math.roundToLong
 
 @Composable
 internal fun RecordingClipDialog(
@@ -98,36 +96,23 @@ internal fun RecordingClipDialog(
         }
     }
 
-    // Preview uses the same bounded media item as export. It cannot run into
-    // the rest of the recording, even if the UI thread is busy.
-    val player = remember(source) { ExoPlayer.Builder(context).build() }
-    var preview by remember { mutableStateOf(false) }
-    var position by remember { mutableLongStateOf(0L) }
-    fun stop() {
-        preview = false
-        player.stop()
-        position = 0L
-    }
-    DisposableEffect(player) {
-        player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) stop()
-            }
-            override fun onPlayerError(error: PlaybackException) {
-                stop()
-                message = "无法试听此音频"
-            }
-        })
-        onDispose { player.release() }
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stop() }
-    LaunchedEffect(preview) {
+    val cursor = rememberSaveable(source.absolutePath) { mutableLongStateOf(0L) }
+    val playback = remember(source) { ClipPlayback(context, source, cursor) { message = "无法播放此音频" } }
+    DisposableEffect(playback) { onDispose { playback.release() } }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { playback.pause() }
+    LaunchedEffect(playback, playback.playing, total) {
         withContext(Dispatchers.Main.immediate) {
-            while (preview) {
-                position = player.currentPosition.coerceAtLeast(0L)
-                delay(100)
+            while (playback.playing) {
+                playback.tick(total)
+                delay(40)
             }
         }
+    }
+    fun change(next: ClipRange) {
+        playback.selectionChanged(next)
+        message = null
+        start = next.start
+        end = next.end
     }
 
     Dialog(onDismissRequest = { if (!busy) close() }) {
@@ -139,36 +124,41 @@ internal fun RecordingClipDialog(
                 if (range == null) {
                     Text(if (duration == null) "正在读取录音…" else "无法读取录音，请检查原文件")
                 } else {
-                    ClipSelector(total, range, !locked) { next ->
-                        stop()
-                        message = null
-                        start = next.start
-                        end = next.end
+                    Text("${clipTime(playback.position.coerceIn(0L, total))} / ${clipTime(total)}",
+                        modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    ClipTimeline(total, range, playback, !busy, !locked, ::change)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlatButton({ playback.toggleOriginal(total) }, Modifier.weight(1f), enabled = !busy,
+                            contentPadding = PaddingValues(8.dp)) {
+                            Text(if (playback.playing && !playback.previewing) "暂停原录音" else "播放原录音")
+                        }
+                        FlatButton({ playback.togglePreview(range) }, Modifier.weight(1f), enabled = !busy,
+                            contentPadding = PaddingValues(8.dp)) {
+                            Text(if (playback.playing && playback.previewing) "暂停试听" else "试听片段")
+                        }
                     }
-                    val length = clipTime(range.end - range.start)
-                    Text(if (preview) "试听  ${clipTime(position)} / $length" else "片段时长  $length")
+                    ClipEndpoints(total, range, !locked, ::change) { first ->
+                        val here = playback.current().coerceIn(0L, total)
+                        when {
+                            first && here >= range.end -> message = "起点须早于终点，请先调整终点"
+                            !first && here <= range.start -> message = "终点须晚于起点，请先调整起点"
+                            first -> change(ClipRange(here, range.end))
+                            else -> change(ClipRange(range.start, here))
+                        }
+                    }
+                    Text("片段时长  ${clipTime(range.end - range.start)}")
                     if (busy) {
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Color.Gray)
                         Text(if (attached) "正在写入手机文件…" else if (rendered) "正在保存到资料库…" else "正在裁剪…")
                     } else if (!attached) {
                         Text("另存到资料库和所选位置，保留原录音。", style = MaterialTheme.typography.bodySmall)
                     }
-                    FlatButton(onClick = {
-                        if (preview) stop() else {
-                            player.setMediaItem(range.item(source))
-                            player.prepare()
-                            preview = true
-                            player.play()
-                        }
-                    }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (preview) "停止试听" else "试听片段")
-                    }
                 }
                 message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlatButton(close, Modifier.weight(1f), enabled = !busy) { Text("关闭") }
                     FlatButton(onClick = {
-                        stop()
+                        playback.pause()
                         if (range != null) try {
                             picker.launch(AudioExport.displayName(output, range.title(title)))
                         } catch (_: Exception) {
@@ -189,26 +179,25 @@ internal fun RecordingClipDialog(
 }
 
 @Composable
-private fun ClipSelector(total: Long, range: ClipRange, enabled: Boolean, change: (ClipRange) -> Unit) {
+private fun ClipEndpoints(
+    total: Long, range: ClipRange, enabled: Boolean,
+    change: (ClipRange) -> Unit, mark: (Boolean) -> Unit,
+) {
     var editingStart by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val gray = Color(0xFF8A8A8A)
-    RangeSlider(
-        value = range.start.toFloat()..range.end.toFloat(),
-        onValueChange = {
-            val a = (it.start / 100f).roundToLong() * 100
-            val b = if (it.endInclusive >= total.toFloat()) total else (it.endInclusive / 100f).roundToLong() * 100
-            val cappedEnd = b.coerceAtMost(total)
-            if (a < cappedEnd) change(ClipRange(a, cappedEnd))
-        },
-        valueRange = 0f..total.toFloat(), enabled = enabled,
-        colors = SliderDefaults.colors(thumbColor = gray, activeTrackColor = gray, inactiveTrackColor = Color(0xFFD4D4D4)),
-    )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(true, false).forEach { first ->
-            FlatButton(onClick = { editingStart = first }, modifier = Modifier.weight(1f),
-                enabled = enabled, contentPadding = PaddingValues(6.dp)) {
-                Text((if (first) "开始\n" else "结束\n") + clipTime(if (first) range.start else range.end),
-                    textAlign = TextAlign.Center)
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                FlatButton({ mark(first) }, Modifier.fillMaxWidth(), enabled = enabled,
+                    contentPadding = PaddingValues(8.dp)) {
+                    Text(if (first) "设为起点" else "设为终点")
+                }
+                TextButton(onClick = { editingStart = first }, enabled = enabled,
+                    modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(4.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color.DarkGray)) {
+                    Text(clipTime(if (first) range.start else range.end))
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Rounded.Edit, if (first) "微调起点" else "微调终点", Modifier.size(15.dp))
+                }
             }
         }
     }
