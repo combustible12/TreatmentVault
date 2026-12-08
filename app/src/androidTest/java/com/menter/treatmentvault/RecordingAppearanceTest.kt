@@ -393,6 +393,7 @@ class RecordingAppearanceTest {
         // Reopen from the actual home screen, then repeat one-tap editing in the grid.
         openRecordings()
         rule.onNode(listMatcher).performScrollToIndex(2)
+        rule.waitUntil(10_000) { rule.onNode(editableName("医生沟通·最终")).isDisplayed() }
         rule.onNode(editableName("医生沟通·最终")).assertIsDisplayed()
         rule.onNodeWithContentDescription("宫格显示").performClick()
         rule.waitForIdle()
@@ -431,6 +432,12 @@ class RecordingAppearanceTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("悬浮录音").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("悬浮录音").performClick()
         rule.waitUntil(10_000) { rule.onAllNodes(listMatcher).fetchSemanticsNodes().isNotEmpty() }
+        // The list exists before Room delivers the recordings. Wait for the
+        // seeded rows before scrolling to a position or checking visibility.
+        rule.onNode(listMatcher).performScrollToIndex(2)
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithText("悬浮录音记录 · 3").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun readFirstRecording(): CustomEntryEntity = runBlocking {
