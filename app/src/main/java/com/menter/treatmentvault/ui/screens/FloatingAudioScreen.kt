@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Share
@@ -109,6 +110,7 @@ fun FloatingAudioScreen(back: () -> Unit) {
     var playbackRequestSequence by rememberSaveable { mutableIntStateOf(0) }
     var playingRecordingId by remember { mutableStateOf<Long?>(null) }
     var gridMode by remember { mutableStateOf(prefs.getBoolean(PREF_AUDIO_GRID_MODE, false)) }
+    var clipId by rememberSaveable { mutableStateOf<Long?>(null) }
     var pendingDelete by remember { mutableStateOf<CustomEntryEntity?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var markerFilterName by rememberSaveable { mutableStateOf(RecordingMarkerFilter.ALL.name) }
@@ -288,6 +290,10 @@ fun FloatingAudioScreen(back: () -> Unit) {
                             onCollapse = { expandedRecordingId = null },
                             onRename = { title -> saveRecordingChange { dao.renameCustomEntry(entry.id, title) } },
                             onNameEditStarted = { retainedEditedIds[entry.id] = true },
+                            onTrim = {
+                                playbackRequestRecordingId = null
+                                clipId = entry.id
+                            },
                             onDelete = { pendingDelete = entry },
                             onAddMarker = { marker -> updateMarkers(entry.id) { it + marker } },
                             onDeleteMarker = { key -> updateMarkers(entry.id) { markers ->
@@ -358,6 +364,10 @@ fun FloatingAudioScreen(back: () -> Unit) {
                             onCollapse = { expandedRecordingId = null },
                             onRename = { title -> saveRecordingChange { dao.renameCustomEntry(entry.id, title) } },
                             onNameEditStarted = { retainedEditedIds[entry.id] = true },
+                            onTrim = {
+                                playbackRequestRecordingId = null
+                                clipId = entry.id
+                            },
                             onDelete = { pendingDelete = entry },
                             onAddMarker = { marker -> updateMarkers(entry.id) { it + marker } },
                             onDeleteMarker = { key -> updateMarkers(entry.id) { markers ->
@@ -373,6 +383,15 @@ fun FloatingAudioScreen(back: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+
+    entries.firstOrNull { it.id == clipId }?.let { entry ->
+        richBodyAudioNames(entry.content).firstOrNull()?.let { name ->
+            RecordingClipDialog(attachmentFile(context, name), entry.title,
+                saveInVault = { output, range -> saveFloatingClip(app.database, entry.id, name, output, range) },
+                close = { clipId = null },
+            )
         }
     }
 
@@ -549,6 +568,7 @@ private fun RecordingCard(
     onCollapse: () -> Unit,
     onRename: (String) -> Unit,
     onNameEditStarted: () -> Unit,
+    onTrim: () -> Unit,
     onDelete: () -> Unit,
     onAddMarker: (AudioTimeMarker) -> Unit,
     onDeleteMarker: (AudioMarkerKey) -> Unit,
@@ -573,6 +593,7 @@ private fun RecordingCard(
         identity = entry.id,
         actions = buildList {
             if (file != null && file.isFile) {
+                add(AudioSwipeAction("裁剪录音", Icons.Rounded.ContentCut, onTrim))
                 add(AudioSwipeAction("导出录音", Icons.Rounded.FileDownload) { exportRecording(file, entry.title) })
                 add(AudioSwipeAction("分享录音", Icons.Rounded.Share) { AudioExport.openShareSheet(context, file, entry.title) })
             }

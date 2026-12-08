@@ -22,6 +22,8 @@ import com.menter.treatmentvault.ui.screens.FloatingRecorderService
 import com.menter.treatmentvault.ui.screens.NoteEditorScreen
 import com.menter.treatmentvault.ui.screens.RecordingExportPicker
 import com.menter.treatmentvault.ui.screens.attachmentFile
+import com.menter.treatmentvault.ui.screens.audioFileDurationMs
+import com.menter.treatmentvault.ui.screens.richBodyAudioNames
 import com.menter.treatmentvault.ui.screens.audioMarkersFromContent
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -47,6 +49,92 @@ class RecordingAppearanceTest {
     private val audioFiles = mutableListOf<File>()
     private val sliderMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
     private val listMatcher = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)
+
+    @Test fun trimFromBothScreensPreservesOriginalsAndWritesMatchingCopies() {
+        seedRecordings()
+        val original = readFirstRecording()
+        val originalBytes = audioFiles.first().readBytes()
+        val destination = attachmentFile(app, "test-clip-result.m4a")
+        audioFiles += destination
+        val uri = FileProvider.getUriForFile(app, app.packageName + ".fileprovider", destination)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var request = 0
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT) return null
+                request++
+                return when (request) {
+                    1 -> Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                    2 -> Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.parse("content://invalid.test/fail")))
+                    else -> Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
+                }
+            }
+        }
+        fun select(start: Float, end: Float) {
+            val handles = rule.onAllNodes(sliderMatcher and hasAnyAncestor(isDialog()), useUnmergedTree = true)
+            rule.waitUntil(15_000) { handles.fetchSemanticsNodes().size == 2 }
+            handles[0].performSemanticsAction(SemanticsActions.SetProgress) { it(start) }
+            handles[1].performSemanticsAction(SemanticsActions.SetProgress) { it(end) }
+        }
+        fun save() = rule.onNodeWithText("另存片段").performScrollTo().performClick()
+        fun waitForText(text: String) = rule.waitUntil(45_000) {
+            rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            openRecordings()
+            rule.onNode(listMatcher).performScrollToIndex(3)
+            rule.onNodeWithText("2026-11-13 09:42", substring = true).performTouchInput { swipeLeft() }
+            rule.onNodeWithContentDescription("裁剪录音").performClick()
+            select(85_000f, 88_000f)
+            rule.onNodeWithText("片段时长  00:03.0").assertExists()
+            save()
+            rule.waitForIdle()
+            assertEquals(3, runBlocking { app.database.dao().allCustomEntries().count { it.categoryId == "floating_audio" } })
+            save()
+            waitForText("重试存到手机")
+            rule.onNodeWithText("重试存到手机").performScrollTo().performClick()
+            rule.waitUntil(15_000) { rule.onAllNodesWithText("裁剪录音").fetchSemanticsNodes().isEmpty() }
+            val rows = runBlocking { app.database.dao().allCustomEntries() }.filter { it.categoryId == "floating_audio" }
+            val clip = rows.single { it.id !in entryIds }
+            entryIds += clip.id
+            val copy = attachmentFile(app, richBodyAudioNames(clip.content).single())
+            audioFiles += copy
+            assertEquals(original, rows.single { it.id == original.id })
+            assertArrayEquals(originalBytes, audioFiles.first().readBytes())
+            assertEquals(listOf(1000L), audioMarkersFromContent(clip.content).map { it.positionMs })
+            assertTrue(audioFileDurationMs(copy) in 2650L..3350L)
+            assertArrayEquals(copy.readBytes(), destination.readBytes())
+
+            // Re-trim the AAC output from the second block of a note.
+            val noteId = runBlocking {
+                app.database.dao().saveCustomEntry(CustomEntryEntity(categoryId = "inbox", title = "两段录音",
+                    content = "[[audio:${audioFiles[1].name}]]\n\n[[audio:${copy.name}]]"))
+            }
+            entryIds += noteId
+            rule.runOnUiThread {
+                rule.activity.setContent { RecordingExportPicker { NoteEditorScreen(noteId, null, back = {}) } }
+            }
+            rule.waitUntil(10_000) { rule.onAllNodesWithContentDescription("裁剪录音").fetchSemanticsNodes().size == 2 }
+            rule.onAllNodesWithContentDescription("裁剪录音")[1].performScrollTo().performClick()
+            select(500f, 2000f)
+            rule.onNodeWithText("试听片段").performScrollTo().performClick()
+            waitForText("停止试听")
+            waitForText("试听片段")
+            save()
+            rule.waitUntil(45_000) { rule.onAllNodesWithText("裁剪录音").fetchSemanticsNodes().isEmpty() }
+            val note = runBlocking { app.database.dao().customEntryById(noteId) }!!
+            val names = richBodyAudioNames(note.content)
+            assertEquals(listOf(audioFiles[1].name, copy.name), names.dropLast(1))
+            val second = attachmentFile(app, names.last())
+            audioFiles += second
+            assertTrue(audioFileDurationMs(second) in 1150L..1850L)
+            assertArrayEquals(second.readBytes(), destination.readBytes())
+            assertTrue(runBlocking { app.database.dao().attachmentsForOwner("note", noteId) }.any { it.fileName == second.name })
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
 
     @Suppress("DEPRECATION")
     @Test fun exportAndShareUseTheSelectedRecordingFromBothScreens() {
@@ -371,7 +459,7 @@ class RecordingAppearanceTest {
     }
 
     @After fun removeFixtures() {
-        runBlocking { entryIds.forEach { app.database.dao().deleteCustomEntryById(it) } }
+        runBlocking { entryIds.forEach { app.database.dao().clearAttachmentsForOwner("note", it); app.database.dao().deleteCustomEntryById(it) } }
         audioFiles.forEach(File::delete)
     }
 }

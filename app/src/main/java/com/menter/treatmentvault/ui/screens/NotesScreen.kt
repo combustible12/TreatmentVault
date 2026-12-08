@@ -194,7 +194,7 @@ fun NoteEditorScreen(noteId: Long, initialCategoryId: String?, inDialog: Boolean
                     }
                 }
                 item {
-                    RichNoteBodyGridEditor(dao = dao, ownerType = "note", ownerId = persistedId, sessionKey = "note-editor-$noteId", value = content,
+                    RichNoteBodyGridEditor(dao = dao, ownerType = "note", ownerId = persistedId, sessionKey = "note-editor-$noteId", value = content, persistClip = { persistLatest() },
                         onValueChange = { if (content != it) { content = it; markDirty() } }, pendingFiles = pendingFiles,
                         onPendingFilesChange = { if (pendingFiles != it) { pendingFiles = it; markDirty() } }, removedFiles = removedFiles,
                         onRemovedFilesChange = { if (removedFiles != it) { removedFiles = it; markDirty() } })

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.*
@@ -109,7 +110,12 @@ internal fun RecordingDuration(startedAtMs: Long) {
 }
 
 @Composable
-internal fun AudioBlockPlayer(file: java.io.File, exportTitle: String? = null) {
+internal fun AudioBlockPlayer(
+    file: java.io.File,
+    exportTitle: String? = null,
+    pauseForClip: Boolean = false,
+    onTrim: (() -> Unit)? = null,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var isPlaying by remember(file.absolutePath) { mutableStateOf(false) }
     val player = remember(file.absolutePath) {
@@ -122,13 +128,20 @@ internal fun AudioBlockPlayer(file: java.io.File, exportTitle: String? = null) {
         onDispose { runCatching { player?.release() } }
     }
 
+    LaunchedEffect(pauseForClip) {
+        if (pauseForClip && isPlaying) {
+            runCatching { player?.pause() }
+            isPlaying = false
+        }
+    }
+
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (onTrim == null) 8.dp else 0.dp),
         ) {
-            Icon(Icons.Default.VolumeUp, contentDescription = null)
+            if (onTrim == null) Icon(Icons.Default.VolumeUp, contentDescription = null)
             IconButton(
                 enabled = player != null,
                 onClick = {
@@ -149,6 +162,9 @@ internal fun AudioBlockPlayer(file: java.io.File, exportTitle: String? = null) {
             }
             if (exportTitle != null) {
                 val exportRecording = LocalRecordingExport.current
+                if (onTrim != null) IconButton(onClick = onTrim) {
+                    Icon(Icons.Rounded.ContentCut, contentDescription = "裁剪录音")
+                }
                 IconButton(onClick = { exportRecording(file, exportTitle) }) {
                     Icon(Icons.Rounded.FileDownload, contentDescription = "导出录音")
                 }

@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -68,6 +69,7 @@ fun RichNoteBodyGridEditor(
     pendingFiles: List<String>, onPendingFilesChange: (List<String>) -> Unit,
     removedFiles: Set<String> = emptySet(), onRemovedFilesChange: (Set<String>) -> Unit = {},
     label: String = "正文", sessionKey: Any = ownerId,
+    persistClip: suspend () -> Boolean,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -81,6 +83,7 @@ fun RichNoteBodyGridEditor(
     var hydrated by remember(ownerType, sessionKey) { mutableStateOf(false) }
     var legacyRecovered by remember(ownerType, sessionKey) { mutableStateOf(false) }
     var previewImageName by remember(ownerType, sessionKey) { mutableStateOf<String?>(null) }
+    var clipIndex by rememberSaveable(sessionKey) { mutableIntStateOf(-1) }
     var insertIndex by remember(ownerType, sessionKey) { mutableIntStateOf(0) }
     var recorderSession by remember(ownerType, sessionKey) { mutableStateOf<AudioRecorderSession?>(null) }
     var audioMessage by remember(ownerType, sessionKey) { mutableStateOf<String?>(null) }
@@ -287,7 +290,8 @@ fun RichNoteBodyGridEditor(
                             val file = attachmentFile(context, block.fileName)
                             if (file.isFile) {
                                 val number = blocks.subList(0, blockIndex + 1).count { it is RichBlock.AudioBlock }
-                                AudioBlockPlayer(file, exportTitle = "笔记录音 $number")
+                                AudioBlockPlayer(file, exportTitle = "笔记录音 $number",
+                                    pauseForClip = clipIndex >= 0, onTrim = { clipIndex = blockIndex })
                             } else Surface(Modifier.fillMaxWidth(), tonalElevation = 1.dp, shape = MaterialTheme.shapes.medium) {
                                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { Icon(Icons.Default.LibraryMusic, null); Text("录音文件暂时不可用", style = MaterialTheme.typography.bodySmall) }
                             }
@@ -299,6 +303,23 @@ fun RichNoteBodyGridEditor(
                 index++
             }
         }
+    }
+
+    (blocks.getOrNull(clipIndex) as? RichBlock.AudioBlock)?.let { original ->
+        val number = blocks.take(clipIndex + 1).count { it is RichBlock.AudioBlock }
+        RecordingClipDialog(attachmentFile(context, original.fileName), "笔记录音 $number",
+            saveInVault = { output, _ ->
+                if (blocks.none { it is RichBlock.AudioBlock && it.fileName == output }) {
+                    val index = currentIndexFor(original)
+                    check(index >= 0) { "找不到原录音" }
+                    blocks.add(index + 1, RichBlock.AudioBlock(fileName = output))
+                    onPendingFilesChange((pendingFiles + output).distinct())
+                    sync()
+                }
+                check(persistClip()) { "笔记保存失败，请重试" }
+            },
+            close = { clipIndex = -1 },
+        )
     }
 
     val galleryFiles = blocks.filterIsInstance<RichBlock.ImageBlock>().map { attachmentFile(context, it.fileName) }.filter { it.isFile }

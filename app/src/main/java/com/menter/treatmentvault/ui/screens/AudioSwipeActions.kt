@@ -41,56 +41,58 @@ internal fun AudioSwipeActions(
     shape: Shape = RectangleShape,
     content: @Composable () -> Unit,
 ) {
-    val actionWidth = (actions.size * actionCellSizeDp + 8).dp
-    val revealPx = with(LocalDensity.current) { actionWidth.toPx() }
-    val offset = remember(identity) { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    var opened by remember(identity) { mutableStateOf(false) }
-    var dragDistance by remember(identity) { mutableFloatStateOf(0f) }
-    fun settle() { scope.launch { offset.animateTo(if (opened) -revealPx else 0f, tween(180)) } }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val actionWidth = minOf(maxWidth, (actions.size * actionCellSizeDp + 8).dp)
+        val revealPx = with(LocalDensity.current) { actionWidth.toPx() }
+        val offset = remember(identity) { Animatable(0f) }
+        val scope = rememberCoroutineScope()
+        var opened by remember(identity) { mutableStateOf(false) }
+        var dragDistance by remember(identity) { mutableFloatStateOf(0f) }
+        fun settle() { scope.launch { offset.animateTo(if (opened) -revealPx else 0f, tween(180)) } }
 
-    Box(
-        Modifier.fillMaxWidth().clip(shape).background(actionBackground).pointerInput(identity, revealPx) {
-            detectHorizontalDragGestures(
-                onDragStart = {
-                    dragDistance = 0f
-                    scope.launch { offset.stop() }
-                },
-                onHorizontalDrag = { change, amount ->
-                    change.consume()
-                    dragDistance += amount
-                    scope.launch { offset.snapTo((offset.value + amount).coerceIn(-revealPx, 0f)) }
-                },
-                onDragEnd = {
-                    opened = audioActionsOpenAfterDrag(opened, dragDistance)
-                    settle()
-                },
-                onDragCancel = { settle() },
-            )
-        },
-    ) {
-        if (offset.value < 0f) {
-            Row(
-                Modifier.align(Alignment.CenterEnd).width(actionWidth).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                actions.forEach { action ->
-                    IconButton(
-                        onClick = { opened = false; settle(); action.onClick() },
-                        modifier = Modifier.weight(1f).height(actionCellSizeDp.dp),
-                    ) {
-                        Box(
-                            Modifier.size(actionCircleSizeDp.dp).background(Color(0xFFD9D9D9), CircleShape),
-                            contentAlignment = Alignment.Center,
+        Box(
+            Modifier.fillMaxWidth().clip(shape).background(actionBackground).pointerInput(identity, revealPx) {
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        dragDistance = 0f
+                        scope.launch { offset.stop() }
+                    },
+                    onHorizontalDrag = { change, amount ->
+                        change.consume()
+                        dragDistance += amount
+                        scope.launch { offset.snapTo((offset.value + amount).coerceIn(-revealPx, 0f)) }
+                    },
+                    onDragEnd = {
+                        opened = audioActionsOpenAfterDrag(opened, dragDistance)
+                        settle()
+                    },
+                    onDragCancel = { settle() },
+                )
+            },
+        ) {
+            if (offset.value < 0f) {
+                Row(
+                    Modifier.align(Alignment.CenterEnd).width(actionWidth).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    actions.forEach { action ->
+                        IconButton(
+                            onClick = { opened = false; settle(); action.onClick() },
+                            modifier = Modifier.weight(1f).height(actionCellSizeDp.dp),
                         ) {
-                            Icon(action.icon, action.label, tint = Color.White, modifier = Modifier.size(actionIconSizeDp.dp))
+                            Box(
+                                Modifier.size(actionCircleSizeDp.dp).background(Color(0xFFD9D9D9), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(action.icon, action.label, tint = Color.White, modifier = Modifier.size(actionIconSizeDp.dp))
+                            }
                         }
                     }
                 }
             }
-        }
-        Box(Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }.fillMaxWidth().background(background)) {
-            content()
+            Box(Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }.fillMaxWidth().background(background)) {
+                content()
+            }
         }
     }
 }
